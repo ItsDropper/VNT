@@ -336,6 +336,18 @@ static int type_compatible(TypeKind expected, TypeKind actual) {
            expected == actual || (numeric(expected) && numeric(actual));
 }
 
+/* A null literal is assignable to reference-like types without making an
+   arbitrary raw pointer interchangeable with an object or managed reference. */
+static int expression_compatible(TypeKind expected, TypeKind actual,
+                                 AstNode *expression) {
+    if (type_compatible(expected, actual)) return 1;
+    if (!expression || expression->type != AST_NULL_LITERAL) return 0;
+
+    return expected == TY_OBJECT || expected == TY_ARRAY ||
+           expected == TY_STRING || expected == TY_REFERENCE ||
+           expected == TY_POINTER;
+}
+
 static void check_call(TypeChecker *tc, AstNode *n) {
     int argc = n->function_call.argument_count;
     for (AstNode *a = n->function_call.arguments; a; a = a->next) {
@@ -386,7 +398,7 @@ static void check_call(TypeChecker *tc, AstNode *n) {
         TypeKind actual = expr_type(tc, arg);
         if (expected == TY_UNDECLARED || expected == TY_VOID)
             error(tc, "function parameter uses an invalid type.");
-        else if (!type_compatible(expected, actual) &&
+        else if (!expression_compatible(expected, actual, arg) &&
                  !(expected == TY_INT && actual == TY_STRING &&
                    is_string_index_expr(tc, arg))) {
             char message[320];
@@ -781,7 +793,7 @@ static void check_statements(TypeChecker *tc, AstNode *n) {
                     !n->variable_declaration.declared_type) {
                     Symbol *existing = &tc->symbols[existing_index];
                     if (existing->explicit_type &&
-                        !type_compatible(existing->type, value_type)) {
+                        !expression_compatible(existing->type, value_type, n->variable_declaration.value)) {
                         char message[192];
                         snprintf(message, sizeof(message),
                                  "assignment target has type %s but assigned value has type %s.",
@@ -806,7 +818,7 @@ static void check_statements(TypeChecker *tc, AstNode *n) {
                         error(tc, "'let' cannot redeclare a variable in the same scope.");
                         break;
                     }
-                    if (!type_compatible(declared_type, value_type)) {
+                    if (!expression_compatible(declared_type, value_type, n->variable_declaration.value)) {
                         char message[256];
                         snprintf(message, sizeof(message),
                                  "initializer for '%s' expects %s but received %s.",
@@ -836,7 +848,7 @@ static void check_statements(TypeChecker *tc, AstNode *n) {
                     is_string_index_expr(tc, n->assignment.target) &&
                     value == TY_INT;
                 if (target != TY_UNKNOWN && target != TY_UNDECLARED &&
-                    !type_compatible(target, value) && !string_byte_store) {
+                    !expression_compatible(target, value, n->assignment.value) && !string_byte_store) {
                     char message[192];
                     snprintf(message, sizeof(message),
                              "assignment target has type %s but assigned value has type %s.",
@@ -913,7 +925,7 @@ static void check_statements(TypeChecker *tc, AstNode *n) {
                 } else if (actual == TY_VOID) {
                     error(tc, "void function call cannot be returned as a value.");
                 } else if (tc->expected_return != TY_UNKNOWN &&
-                           !type_compatible(tc->expected_return, actual)) {
+                           !expression_compatible(tc->expected_return, actual, n->return_statement.expression)) {
                     char message[192];
                     snprintf(message, sizeof(message),
                              "function return type mismatch: expected %s but returned %s.",

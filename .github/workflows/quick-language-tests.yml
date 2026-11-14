@@ -505,15 +505,17 @@ jobs:
           ./vnt --compile tests/typecheck_null_comparison.vnt -o null-comparison.exe
           ./null-comparison.exe > null-comparison-actual.txt
           printf 'false\ntrue\nNULL_COMPARISON_OK\n' > null-comparison-expected.txt
-          diff -u null-comparison-expected.txt null-comparison-actual.txt
+          tr -d '\r' < null-comparison-actual.txt > null-comparison-actual-lf.txt
+          diff -u null-comparison-expected.txt null-comparison-actual-lf.txt
 
       - name: Accept bare returns in functions with inferred return types
         shell: bash
         run: |
           ./vnt --compile tests/typecheck_inferred_bare_return.vnt -o inferred-bare-return.exe
           ./inferred-bare-return.exe > inferred-bare-return-actual.txt
-          printf 'INFERRED_BARE_RETURN_OK\\n' > inferred-bare-return-expected.txt
-          diff -u inferred-bare-return-expected.txt inferred-bare-return-actual.txt
+          printf 'INFERRED_BARE_RETURN_OK\n' > inferred-bare-return-expected.txt
+          tr -d '\r' < inferred-bare-return-actual.txt > inferred-bare-return-actual-lf.txt
+          diff -u inferred-bare-return-expected.txt inferred-bare-return-actual-lf.txt
 
       - name: Reject invalid expressions and incomplete return paths
         shell: bash

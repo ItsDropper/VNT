@@ -504,7 +504,7 @@ jobs:
         run: |
           ./vnt --compile tests/typecheck_null_comparison.vnt -o null-comparison.exe
           ./null-comparison.exe > null-comparison-actual.txt
-          printf 'false\\ntrue\\nNULL_COMPARISON_OK\\n' > null-comparison-expected.txt
+          printf 'false\ntrue\nNULL_COMPARISON_OK\n' > null-comparison-expected.txt
           diff -u null-comparison-expected.txt null-comparison-actual.txt
 
       - name: Accept bare returns in functions with inferred return types

@@ -2,7 +2,8 @@ name: VNT Quick Language Tests
 
 on:
   push:
-    branches: [main]
+    # Run the fast compiler and language regression suite for feature branches too.
+    branches: ['**']
     paths:
       - 'src/**'
       - 'compiler/**'
@@ -10,6 +11,7 @@ on:
       - 'os/**'
       - 'include/**'
       - 'tests/*.vnt'
+      - 'tests/hir_invariants.c'
       - 'tests/**/*.py'
       - 'lib/std/**'
       - 'examples/**'
@@ -23,6 +25,7 @@ on:
       - 'freestanding/**'
       - 'include/**'
       - 'tests/*.vnt'
+      - 'tests/hir_invariants.c'
       - 'tests/**/*.py'
       - 'lib/std/**'
       - 'examples/**'

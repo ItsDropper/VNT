@@ -146,6 +146,8 @@ static void check_copy_propagation(void) {
         size_t source = find_role(&ir, ir.root, VNT_IR_EDGE_STATEMENT);
         size_t alias = source == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
             : ir.nodes[source].next_sibling;
+        const char *source_key = source == VNT_IR_NO_NODE ? NULL
+            : ir.nodes[source].value.text;
         size_t print = alias == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
             : ir.nodes[alias].next_sibling;
         size_t value = print == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
@@ -154,7 +156,7 @@ static void check_copy_propagation(void) {
         if (value != VNT_IR_NO_NODE) {
             CHECK(ir.nodes[value].opcode == VNT_IR_VARIABLE,
                   "copy propagation retains a dynamic source read");
-            CHECK(!strcmp(ir.nodes[value].value.text, "source"),
+            CHECK(source_key && !strcmp(ir.nodes[value].value.text, source_key),
                   "copy propagation redirects alias reads to their source");
         }
         CHECK(vnt_ir_validate(&ir), "copy-propagated HIR validates");
@@ -181,13 +183,18 @@ static void check_copy_propagation(void) {
             size_t statement = find_role(&ir, ir.root, VNT_IR_EDGE_STATEMENT);
             for (int i = 0; i < 3 && statement != VNT_IR_NO_NODE; ++i)
                 statement = ir.nodes[statement].next_sibling;
+            size_t alias_declaration = find_role(&ir, ir.root, VNT_IR_EDGE_STATEMENT);
+            if (alias_declaration != VNT_IR_NO_NODE)
+                alias_declaration = ir.nodes[alias_declaration].next_sibling;
+            const char *alias_key = alias_declaration == VNT_IR_NO_NODE ? NULL
+                : ir.nodes[alias_declaration].value.text;
             size_t value = statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
                 : find_role(&ir, statement, VNT_IR_EDGE_VALUE);
             CHECK(value != VNT_IR_NO_NODE, "invalidated alias read remains present");
             if (value != VNT_IR_NO_NODE) {
                 CHECK(ir.nodes[value].opcode == VNT_IR_VARIABLE,
                       "writing the source prevents stale copy substitution");
-                CHECK(!strcmp(ir.nodes[value].value.text, "alias"),
+                CHECK(alias_key && !strcmp(ir.nodes[value].value.text, alias_key),
                       "invalidated alias still reads its own stored value");
             }
             CHECK(vnt_ir_validate(&ir), "copy-invalidation HIR validates");
@@ -216,13 +223,16 @@ static void check_copy_propagation_through_assignment(void) {
         size_t statement = find_role(&ir, ir.root, VNT_IR_EDGE_STATEMENT);
         for (int i = 0; i < 3 && statement != VNT_IR_NO_NODE; ++i)
             statement = ir.nodes[statement].next_sibling;
+        size_t source_declaration = find_role(&ir, ir.root, VNT_IR_EDGE_STATEMENT);
+        const char *source_key = source_declaration == VNT_IR_NO_NODE ? NULL
+            : ir.nodes[source_declaration].value.text;
         size_t value = statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
             : find_role(&ir, statement, VNT_IR_EDGE_VALUE);
         CHECK(value != VNT_IR_NO_NODE, "assignment copy-propagated read remains present");
         if (value != VNT_IR_NO_NODE) {
             CHECK(ir.nodes[value].opcode == VNT_IR_VARIABLE,
                   "assignment copy propagation preserves dynamic values");
-            CHECK(!strcmp(ir.nodes[value].value.text, "source"),
+            CHECK(source_key && !strcmp(ir.nodes[value].value.text, source_key),
                   "assignment copy propagation redirects the read to its source");
         }
         CHECK(vnt_ir_validate(&ir), "assignment copy-propagated HIR validates");

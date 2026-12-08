@@ -905,12 +905,21 @@ static int hir_propagate_statement(VntIrProgram *ir, size_t index,
             HirConstantEnvironment *branch = NULL;
             if (ir->nodes[child].role == VNT_IR_EDGE_THEN) branch = &then_env;
             else if (ir->nodes[child].role == VNT_IR_EDGE_ELSE) branch = &else_env;
-            if (branch && ir->nodes[child].opcode == VNT_IR_PROGRAM &&
-                !hir_propagate_sequence(ir, child, VNT_IR_EDGE_STATEMENT,
-                                        branch, changed)) {
-                hir_constants_free(&then_env);
-                hir_constants_free(&else_env);
-                return 0;
+            if (branch) {
+                int ok;
+                if (ir->nodes[child].opcode == VNT_IR_PROGRAM) {
+                    ok = hir_propagate_sequence(ir, child, VNT_IR_EDGE_STATEMENT,
+                                                branch, changed);
+                } else {
+                    /* lower_list attaches branch statements directly with
+                       THEN/ELSE roles; process each in source order. */
+                    ok = hir_propagate_statement(ir, child, branch, changed);
+                }
+                if (!ok) {
+                    hir_constants_free(&then_env);
+                    hir_constants_free(&else_env);
+                    return 0;
+                }
             }
             child = next;
         }

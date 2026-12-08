@@ -178,16 +178,16 @@ static void check_branch_fact_intersection(void) {
         ast_free(program);
         if (ir.nodes) {
             CHECK(vnt_ir_optimize(&ir), "divergent-branch optimization succeeds");
-            statement = find_role(&ir, ir.root, VNT_IR_EDGE_STATEMENT);
-            statement = statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
-                : ir.nodes[statement].next_sibling;
-            statement = statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
-                : ir.nodes[statement].next_sibling;
-            value = statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
-                : find_role(&ir, statement, VNT_IR_EDGE_VALUE);
-            CHECK(value != VNT_IR_NO_NODE, "divergent post-branch read remains present");
-            if (value != VNT_IR_NO_NODE)
-                CHECK(ir.nodes[value].opcode == VNT_IR_VARIABLE,
+            size_t divergent_statement = find_role(&ir, ir.root, VNT_IR_EDGE_STATEMENT);
+            divergent_statement = divergent_statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
+                : ir.nodes[divergent_statement].next_sibling;
+            divergent_statement = divergent_statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
+                : ir.nodes[divergent_statement].next_sibling;
+            size_t divergent_value = divergent_statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
+                : find_role(&ir, divergent_statement, VNT_IR_EDGE_VALUE);
+            CHECK(divergent_value != VNT_IR_NO_NODE, "divergent post-branch read remains present");
+            if (divergent_value != VNT_IR_NO_NODE)
+                CHECK(ir.nodes[divergent_value].opcode == VNT_IR_VARIABLE,
                       "facts that differ between branches are discarded");
             CHECK(vnt_ir_validate(&ir), "divergent branch HIR validates");
         }

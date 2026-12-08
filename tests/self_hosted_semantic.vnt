@@ -158,4 +158,51 @@ require(parsed.statements[1].is_reassignment == true, "second inferred assignmen
 require(parsed.statements[2].body[0].is_reassignment == true, "assignment to a global from a function was not marked as a reassignment")
 require(parsed.statements[4].body[0].is_reassignment == false, "typed local shadowing a global was marked as a reassignment")
 
+# Directly constructed ASTs must receive the same recursion protection as
+# source parsed by the guarded recursive-descent frontend.
+deep_expression = object()
+deep_expression.kind = "INTEGER"
+deep_expression.value = 1
+depth = 0
+while depth < 260 {
+    parent = object()
+    parent.kind = "UNARY"
+    parent.operator = "-"
+    parent.operand = deep_expression
+    deep_expression = parent
+    depth += 1
+}
+print_node = object()
+print_node.kind = "PRINT"
+print_node.expression = deep_expression
+synthetic_program = object()
+synthetic_program.ok = true
+synthetic_program.error = ""
+synthetic_program.statements = [print_node]
+analyzed = semantic.analyze(synthetic_program)
+require(!analyzed.ok && analyzed.error == "semantic expression nesting exceeds 256 levels.",
+    "semantic analyzer did not reject an excessively deep expression AST")
+
+nested_statements = []
+depth = 0
+while depth < 260 {
+    condition = object()
+    condition.kind = "BOOLEAN"
+    condition.value = true
+    nested_if = object()
+    nested_if.kind = "IF"
+    nested_if.condition = condition
+    nested_if.then_branch = nested_statements
+    nested_if.else_branch = []
+    nested_statements = [nested_if]
+    depth += 1
+}
+synthetic_program = object()
+synthetic_program.ok = true
+synthetic_program.error = ""
+synthetic_program.statements = nested_statements
+analyzed = semantic.analyze(synthetic_program)
+require(!analyzed.ok && analyzed.error == "semantic statement nesting exceeds 256 levels.",
+    "semantic analyzer did not reject excessively deep statement nesting")
+
 print("SELF_HOSTED_SEMANTIC_OK")

@@ -697,14 +697,35 @@ static int hir_copy_remember(HirConstantEnvironment *env,
     if (!name || !source || !strcmp(name, source)) return 1;
     size_t known = hir_copy_find(env, source);
     if (known != VNT_IR_NO_NODE) source = env->copies[known].source;
+    /* Duplicate source before growing the copy table: source may point into
+       the table itself, and realloc would otherwise invalidate it. */
+    size_t name_length = strlen(name), source_length = strlen(source);
+    char *name_copy = malloc(name_length + 1);
+    char *source_copy = malloc(source_length + 1);
+    if (!name_copy || !source_copy) {
+        free(name_copy);
+        free(source_copy);
+        return 0;
+    }
+    memcpy(name_copy, name, name_length + 1);
+    memcpy(source_copy, source, source_length + 1);
+
     size_t index = hir_copy_find(env, name);
     if (index == VNT_IR_NO_NODE) {
         if (env->copy_count == env->copy_capacity) {
             size_t cap = env->copy_capacity ? env->copy_capacity * 2 : 16;
             if (cap < env->copy_capacity ||
-                cap > SIZE_MAX / sizeof(*env->copies)) return 0;
+                cap > SIZE_MAX / sizeof(*env->copies)) {
+                free(name_copy);
+                free(source_copy);
+                return 0;
+            }
             HirKnownCopy *copies = realloc(env->copies, cap * sizeof(*copies));
-            if (!copies) return 0;
+            if (!copies) {
+                free(name_copy);
+                free(source_copy);
+                return 0;
+            }
             env->copies = copies;
             env->copy_capacity = cap;
         }
@@ -712,17 +733,6 @@ static int hir_copy_remember(HirConstantEnvironment *env,
         env->copies[index].name = NULL;
         env->copies[index].source = NULL;
     }
-    size_t name_length = strlen(name), source_length = strlen(source);
-    char *name_copy = malloc(name_length + 1);
-    char *source_copy = malloc(source_length + 1);
-    if (!name_copy || !source_copy) {
-        free(name_copy);
-        free(source_copy);
-        if (!env->copies[index].name) --env->copy_count;
-        return 0;
-    }
-    memcpy(name_copy, name, name_length + 1);
-    memcpy(source_copy, source, source_length + 1);
     free(env->copies[index].name);
     free(env->copies[index].source);
     env->copies[index].name = name_copy;

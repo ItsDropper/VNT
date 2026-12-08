@@ -131,6 +131,8 @@ static void check_constant_propagation(void) {
 static void check_branch_fact_intersection(void) {
     AstNode *statements = NULL;
     ast_append(&statements,
+        ast_create_variable_declaration("condition", ast_create_string("runtime")));
+    ast_append(&statements,
         ast_create_variable_declaration("stable", ast_create_integer(73)));
     ast_append(&statements,
         ast_create_if(ast_create_variable("condition"),
@@ -150,6 +152,8 @@ static void check_branch_fact_intersection(void) {
             : ir.nodes[statement].next_sibling;
         statement = statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
             : ir.nodes[statement].next_sibling;
+        statement = statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
+            : ir.nodes[statement].next_sibling;
         size_t value = statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
             : find_role(&ir, statement, VNT_IR_EDGE_VALUE);
         CHECK(value != VNT_IR_NO_NODE, "post-branch stable read remains present");
@@ -163,6 +167,8 @@ static void check_branch_fact_intersection(void) {
     vnt_ir_free(&ir);
 
     statements = NULL;
+    ast_append(&statements,
+        ast_create_variable_declaration("condition", ast_create_string("runtime")));
     ast_append(&statements,
         ast_create_variable_declaration("changed", ast_create_integer(73)));
     ast_append(&statements,
@@ -179,6 +185,8 @@ static void check_branch_fact_intersection(void) {
         if (ir.nodes) {
             CHECK(vnt_ir_optimize(&ir), "divergent-branch optimization succeeds");
             size_t divergent_statement = find_role(&ir, ir.root, VNT_IR_EDGE_STATEMENT);
+            divergent_statement = divergent_statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
+                : ir.nodes[divergent_statement].next_sibling;
             divergent_statement = divergent_statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
                 : ir.nodes[divergent_statement].next_sibling;
             divergent_statement = divergent_statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE

@@ -745,6 +745,39 @@ static void hir_fact_invalidate(HirConstantEnvironment *env, const char *name) {
     hir_copy_invalidate(env, name);
 }
 
+static int hir_constants_equal(const HirConstant *left, const HirConstant *right) {
+    if (left->kind != right->kind) return 0;
+    if (left->kind == 1) return left->value.integer == right->value.integer;
+    if (left->kind == 2) return !!left->value.boolean == !!right->value.boolean;
+    return left->kind == 3 &&
+        memcmp(&left->value.floating, &right->value.floating,
+               sizeof(left->value.floating)) == 0;
+}
+
+/* Only facts true on every incoming path survive a control-flow merge. */
+static int hir_constants_intersect(HirConstantEnvironment *out,
+                                   const HirConstantEnvironment *left,
+                                   const HirConstantEnvironment *right) {
+    for (size_t i = 0; i < left->count; ++i) {
+        size_t match = hir_constant_find(right, left->items[i].name);
+        if (match != VNT_IR_NO_NODE &&
+            hir_constants_equal(&left->items[i].constant,
+                                &right->items[match].constant) &&
+            !hir_constant_remember(out, left->items[i].name,
+                                   left->items[i].constant))
+            return 0;
+    }
+    for (size_t i = 0; i < left->copy_count; ++i) {
+        size_t match = hir_copy_find(right, left->copies[i].name);
+        if (match != VNT_IR_NO_NODE &&
+            !strcmp(left->copies[i].source, right->copies[match].source) &&
+            !hir_copy_remember(out, left->copies[i].name,
+                               left->copies[i].source))
+            return 0;
+    }
+    return 1;
+}
+
 static int hir_constant_remember(HirConstantEnvironment *env, const char *name,
                                  HirConstant constant) {
     if (!name) return 1;
@@ -859,26 +892,38 @@ static int hir_propagate_statement(VntIrProgram *ir, size_t index,
     if (node->opcode == VNT_IR_IF) {
         size_t condition = hir_child_role(ir, index, VNT_IR_EDGE_CONDITION);
         hir_substitute_expression(ir, condition, env, changed);
+
+        HirConstantEnvironment then_env = {0}, else_env = {0}, merged = {0};
+        if (!hir_constants_copy(&then_env, env) ||
+            !hir_constants_copy(&else_env, env)) {
+            hir_constants_free(&then_env);
+            hir_constants_free(&else_env);
+            return 0;
+        }
         for (size_t child = node->first_child; child != VNT_IR_NO_NODE;) {
             size_t next = ir->nodes[child].next_sibling;
-            if (ir->nodes[child].role == VNT_IR_EDGE_THEN ||
-                ir->nodes[child].role == VNT_IR_EDGE_ELSE) {
-                HirConstantEnvironment branch = {0};
-                if (!hir_constants_copy(&branch, env)) {
-                    hir_constants_free(&branch);
-                    return 0;
-                }
-                if (ir->nodes[child].opcode == VNT_IR_PROGRAM &&
-                    !hir_propagate_sequence(ir, child, VNT_IR_EDGE_STATEMENT,
-                                            &branch, changed)) {
-                    hir_constants_free(&branch);
-                    return 0;
-                }
-                hir_constants_free(&branch);
+            HirConstantEnvironment *branch = NULL;
+            if (ir->nodes[child].role == VNT_IR_EDGE_THEN) branch = &then_env;
+            else if (ir->nodes[child].role == VNT_IR_EDGE_ELSE) branch = &else_env;
+            if (branch && ir->nodes[child].opcode == VNT_IR_PROGRAM &&
+                !hir_propagate_sequence(ir, child, VNT_IR_EDGE_STATEMENT,
+                                        branch, changed)) {
+                hir_constants_free(&then_env);
+                hir_constants_free(&else_env);
+                return 0;
             }
             child = next;
         }
-        hir_constants_clear(env);
+
+        int ok = hir_constants_intersect(&merged, &then_env, &else_env);
+        hir_constants_free(&then_env);
+        hir_constants_free(&else_env);
+        if (!ok) {
+            hir_constants_free(&merged);
+            return 0;
+        }
+        hir_constants_free(env);
+        *env = merged;
     } else if (node->opcode == VNT_IR_WHILE) {
         /*
          * Do not propagate constants into a loop condition or through its

@@ -128,6 +128,73 @@ static void check_constant_propagation(void) {
     vnt_ir_free(&ir);
 }
 
+static void check_branch_fact_intersection(void) {
+    AstNode *statements = NULL;
+    ast_append(&statements,
+        ast_create_variable_declaration("stable", ast_create_integer(73)));
+    ast_append(&statements,
+        ast_create_if(ast_create_variable("condition"),
+                      ast_create_print(ast_create_integer(1)),
+                      ast_create_print(ast_create_integer(2))));
+    ast_append(&statements, ast_create_print(ast_create_variable("stable")));
+    AstNode *program = ast_create_program(statements);
+    VntIrProgram ir = {0};
+    CHECK(program != NULL, "branch-intersection AST allocated");
+    if (!program) return;
+    CHECK(vnt_ir_lower(&ir, program), "branch-intersection HIR lowering succeeds");
+    ast_free(program);
+    if (ir.nodes) {
+        CHECK(vnt_ir_optimize(&ir), "branch-intersection optimization succeeds");
+        size_t statement = find_role(&ir, ir.root, VNT_IR_EDGE_STATEMENT);
+        statement = statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
+            : ir.nodes[statement].next_sibling;
+        statement = statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
+            : ir.nodes[statement].next_sibling;
+        size_t value = statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
+            : find_role(&ir, statement, VNT_IR_EDGE_VALUE);
+        CHECK(value != VNT_IR_NO_NODE, "post-branch stable read remains present");
+        if (value != VNT_IR_NO_NODE) {
+            CHECK(ir.nodes[value].opcode == VNT_IR_INTEGER &&
+                  ir.nodes[value].value.integer == 73,
+                  "facts unchanged across both branches remain available");
+        }
+        CHECK(vnt_ir_validate(&ir), "intersected branch facts leave valid HIR");
+    }
+    vnt_ir_free(&ir);
+
+    statements = NULL;
+    ast_append(&statements,
+        ast_create_variable_declaration("changed", ast_create_integer(73)));
+    ast_append(&statements,
+        ast_create_if(ast_create_variable("condition"),
+            ast_create_assignment(ast_create_variable("changed"), ast_create_integer(1)),
+            ast_create_assignment(ast_create_variable("changed"), ast_create_integer(2))));
+    ast_append(&statements, ast_create_print(ast_create_variable("changed")));
+    program = ast_create_program(statements);
+    ir = (VntIrProgram){0};
+    CHECK(program != NULL, "divergent-branch AST allocated");
+    if (program) {
+        CHECK(vnt_ir_lower(&ir, program), "divergent-branch HIR lowering succeeds");
+        ast_free(program);
+        if (ir.nodes) {
+            CHECK(vnt_ir_optimize(&ir), "divergent-branch optimization succeeds");
+            statement = find_role(&ir, ir.root, VNT_IR_EDGE_STATEMENT);
+            statement = statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
+                : ir.nodes[statement].next_sibling;
+            statement = statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
+                : ir.nodes[statement].next_sibling;
+            value = statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
+                : find_role(&ir, statement, VNT_IR_EDGE_VALUE);
+            CHECK(value != VNT_IR_NO_NODE, "divergent post-branch read remains present");
+            if (value != VNT_IR_NO_NODE)
+                CHECK(ir.nodes[value].opcode == VNT_IR_VARIABLE,
+                      "facts that differ between branches are discarded");
+            CHECK(vnt_ir_validate(&ir), "divergent branch HIR validates");
+        }
+    }
+    vnt_ir_free(&ir);
+}
+
 static void check_copy_propagation(void) {
     AstNode *statements = NULL;
     ast_append(&statements,
@@ -795,6 +862,7 @@ int main(void) {
                     VNT_IR_BINARY, 0, "non-finite floating result is not folded");
     check_rejects_missing_text_payload();
     check_constant_propagation();
+    check_branch_fact_intersection();
     check_copy_propagation();
     check_copy_propagation_through_assignment();
     check_call_invalidates_constants_before_later_operands();

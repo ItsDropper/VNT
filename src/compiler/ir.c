@@ -917,11 +917,26 @@ static int hir_propagate_statement(VntIrProgram *ir, size_t index,
         }
     } else if (node->opcode == VNT_IR_ASSIGN) {
         size_t target = hir_child_role(ir, index, VNT_IR_EDGE_TARGET);
-        if (target != VNT_IR_NO_NODE && ir->nodes[target].opcode == VNT_IR_VARIABLE)
-            hir_fact_invalidate(env, ir->nodes[target].value.text);
-        else
+        size_t value = hir_child_role(ir, index, VNT_IR_EDGE_VALUE);
+        if (target != VNT_IR_NO_NODE && ir->nodes[target].opcode == VNT_IR_VARIABLE) {
+            /* Evaluate the RHS against the pre-write facts, then kill the
+               destination's old value before recording the new one. */
+            if (value != VNT_IR_NO_NODE)
+                hir_substitute_expression(ir, value, env, changed);
+            const char *name = ir->nodes[target].value.text;
+            hir_fact_invalidate(env, name);
+            HirConstant constant;
+            if (value != VNT_IR_NO_NODE && hir_constant(ir, value, &constant)) {
+                if (!hir_constant_remember(env, name, constant)) return 0;
+            } else if (value != VNT_IR_NO_NODE &&
+                       ir->nodes[value].opcode == VNT_IR_VARIABLE) {
+                if (!hir_copy_remember(env, name, ir->nodes[value].value.text))
+                    return 0;
+            }
+        } else {
             /* Indirect writes can mutate variables through references or aliases. */
             hir_constants_clear(env);
+        }
     } else {
         for (size_t child = node->first_child; child != VNT_IR_NO_NODE;
              child = ir->nodes[child].next_sibling)

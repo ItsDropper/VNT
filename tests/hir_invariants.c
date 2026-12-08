@@ -196,6 +196,40 @@ static void check_copy_propagation(void) {
     }
 }
 
+static void check_copy_propagation_through_assignment(void) {
+    AstNode *statements = NULL;
+    ast_append(&statements,
+        ast_create_variable_declaration("source", ast_create_string("dynamic")));
+    ast_append(&statements,
+        ast_create_variable_declaration("alias", ast_create_string("initial")));
+    ast_append(&statements,
+        ast_create_assignment(ast_create_variable("alias"), ast_create_variable("source")));
+    ast_append(&statements, ast_create_print(ast_create_variable("alias")));
+    AstNode *program = ast_create_program(statements);
+    VntIrProgram ir = {0};
+    CHECK(program != NULL, "assignment-copy AST allocated");
+    if (!program) return;
+    CHECK(vnt_ir_lower(&ir, program), "assignment-copy HIR lowering succeeds");
+    ast_free(program);
+    if (ir.nodes) {
+        CHECK(vnt_ir_optimize(&ir), "assignment copy propagation succeeds");
+        size_t statement = find_role(&ir, ir.root, VNT_IR_EDGE_STATEMENT);
+        for (int i = 0; i < 3 && statement != VNT_IR_NO_NODE; ++i)
+            statement = ir.nodes[statement].next_sibling;
+        size_t value = statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
+            : find_role(&ir, statement, VNT_IR_EDGE_VALUE);
+        CHECK(value != VNT_IR_NO_NODE, "assignment copy-propagated read remains present");
+        if (value != VNT_IR_NO_NODE) {
+            CHECK(ir.nodes[value].opcode == VNT_IR_VARIABLE,
+                  "assignment copy propagation preserves dynamic values");
+            CHECK(!strcmp(ir.nodes[value].value.text, "source"),
+                  "assignment copy propagation redirects the read to its source");
+        }
+        CHECK(vnt_ir_validate(&ir), "assignment copy-propagated HIR validates");
+    }
+    vnt_ir_free(&ir);
+}
+
 static void check_rejects_missing_text_payload(void) {
     AstNode *program = program_with(ast_create_string("payload"));
     VntIrProgram ir = {0};
@@ -752,6 +786,7 @@ int main(void) {
     check_rejects_missing_text_payload();
     check_constant_propagation();
     check_copy_propagation();
+    check_copy_propagation_through_assignment();
     check_call_invalidates_constants_before_later_operands();
     check_rejects_disconnected_cycle();
     check_cfg_control_flow();

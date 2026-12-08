@@ -147,4 +147,15 @@ print("TRACE: semantic case 32 before")
 result = checked("unsafe {\ncpu_atomic_exchange_u64(0)\n}")
 require(!result.ok, "invalid atomic exchange arity was accepted")
 
+# Semantic analysis annotates variable nodes with the same declaration/update
+# distinction that the C checker writes into its AST for HIR lowering.
+parsed = parser.parse_program("value = 1\\nvalue = 2\\nfun update_global() {\\nvalue = 3\\n}\\nlet shadowed: int = 4\\nfun shadow_global() {\\nlet shadowed: int = 5\\n}")
+require(parsed.ok, "reassignment metadata fixture did not parse: " + parsed.error)
+analyzed = semantic.analyze(parsed)
+require(analyzed.ok, "reassignment metadata fixture failed semantic analysis: " + analyzed.error)
+require(parsed.statements[0].is_reassignment == false, "first inferred assignment was marked as a reassignment")
+require(parsed.statements[1].is_reassignment == true, "second inferred assignment was not marked as a reassignment")
+require(parsed.statements[2].body[0].is_reassignment == true, "assignment to a global from a function was not marked as a reassignment")
+require(parsed.statements[4].body[0].is_reassignment == false, "typed local shadowing a global was marked as a reassignment")
+
 print("SELF_HOSTED_SEMANTIC_OK")

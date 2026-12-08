@@ -705,6 +705,7 @@ fun check_statements(state: object, statements: array) {
         node = statements[i]
         if node.kind == "VARIABLE_DECLARATION" {
             actual = expression_type(state, node.value)
+            node.is_reassignment = false
             if actual == "void" {
                 semantic_fail(state, "void function call cannot initialize a variable.")
             } else if node.declared_type != null {
@@ -717,6 +718,8 @@ fun check_statements(state: object, statements: array) {
                     declare_symbol(state, node.name, expected, true)
                 }
             } else {
+                existing = find_symbol(state, node.name)
+                node.is_reassignment = existing.found
                 assign_symbol(state, node.name, actual)
             }
         } else if node.kind == "ASSIGNMENT" {

@@ -205,4 +205,14 @@ analyzed = semantic.analyze(synthetic_program)
 require(!analyzed.ok && analyzed.error == "semantic statement nesting exceeds 256 levels.",
     "semantic analyzer did not reject excessively deep statement nesting")
 
+# Exiting nested blocks must restore the actual outer scope objects.
+result = checked("outer_value = 7\nwhile true {\nlocal_value = 1\nbreak\n}\nprint(outer_value)")
+require(result.ok, "while scope exit discarded the enclosing scope: " + result.error)
+
+result = checked("outer_value = 7\nfor item in [1] {\nlocal_value = item\n}\nprint(outer_value)")
+require(result.ok, "for-in scope exit discarded the enclosing scope: " + result.error)
+
+result = checked("outer_value = 7\nunsafe {\nlocal_value = 1\n}\nprint(outer_value)")
+require(result.ok, "unsafe scope exit discarded the enclosing scope: " + result.error)
+
 print("SELF_HOSTED_SEMANTIC_OK")

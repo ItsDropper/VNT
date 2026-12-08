@@ -55,6 +55,22 @@ fun make_scope() -> object {
     return scope
 }
 
+# range(n) creates numeric values, not an array slice. Preserve the actual
+# outer scope objects when leaving a nested block.
+fun pop_scope(scopes: array) -> array {
+    size = len(scopes)
+    if size <= 1 {
+        return scopes
+    }
+    result = range(size - 1)
+    i = 0
+    while i < size - 1 {
+        result[i] = scopes[i]
+        i += 1
+    }
+    return result
+}
+
 fun find_symbol(state: object, name: string) -> object {
     i = len(state.scopes) - 1
     while i >= 0 {
@@ -768,17 +784,21 @@ fun check_statements_impl(state: object, statements: array) {
                 state.scopes = clone_scopes(before)
                 state.scopes = semantic_append(state.scopes, make_scope())
                 check_statements(state, node.then_branch)
-                then_state = clone_scopes(state.scopes)
+                then_state = state.scopes
 
-                state.scopes = clone_scopes(before)
-                if len(node.else_branch) > 0 {
-                    state.scopes = semantic_append(state.scopes, make_scope())
-                    check_statements(state, node.else_branch)
-                }
-                else_state = clone_scopes(state.scopes)
-                state.scopes = clone_scopes(before)
                 if state.error == "" {
-                    merge_branch_scopes(state.scopes, then_state, else_state)
+                    state.scopes = clone_scopes(before)
+                    if len(node.else_branch) > 0 {
+                        state.scopes = semantic_append(state.scopes, make_scope())
+                        check_statements(state, node.else_branch)
+                    }
+                    else_state = state.scopes
+                    state.scopes = before
+                    if state.error == "" {
+                        merge_branch_scopes(state.scopes, then_state, else_state)
+                    }
+                } else {
+                    state.scopes = before
                 }
             }
         } else if node.kind == "WHILE" {
@@ -791,7 +811,7 @@ fun check_statements_impl(state: object, statements: array) {
                 state.loop_depth += 1
                 state.scopes = semantic_append(state.scopes, make_scope())
                 check_statements(state, node.body)
-                state.scopes = range(len(state.scopes) - 1)
+                state.scopes = pop_scope(state.scopes)
                 state.loop_depth -= 1
             }
         } else if node.kind == "FOR" {
@@ -804,7 +824,7 @@ fun check_statements_impl(state: object, statements: array) {
                 state.scopes = semantic_append(state.scopes, make_scope())
                 declare_symbol(state, node.name, "unknown", false)
                 check_statements(state, node.body)
-                state.scopes = range(len(state.scopes) - 1)
+                state.scopes = pop_scope(state.scopes)
                 state.loop_depth -= 1
             }
         } else if node.kind == "RETURN" {
@@ -839,7 +859,7 @@ fun check_statements_impl(state: object, statements: array) {
             state.unsafe_depth += 1
             state.scopes = semantic_append(state.scopes, make_scope())
             check_statements(state, node.body)
-            state.scopes = range(len(state.scopes) - 1)
+            state.scopes = pop_scope(state.scopes)
             state.unsafe_depth -= 1
         } else if node.kind == "ASM" {
             if state.unsafe_depth == 0 {

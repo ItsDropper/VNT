@@ -49,7 +49,8 @@ Current branch delta: safe unary literal folding and constant-boolean CFG branch
 ### Phase 2 — safe scalar optimization
 
 - Dead-code elimination based on explicit side-effect classification.
-- Copy propagation and sparse conditional constant propagation.
+- **Implemented on this branch:** conservative straight-line copy propagation for local values. Variable-to-variable initializers and direct assignments are redirected to their original source, including flattened copy chains. A write to either the alias or its source invalidates dependent facts; calls, branches, loops, inline assembly, and indirect writes remain barriers. HIR invariant tests use dynamic string values so this is not merely literal constant propagation.
+- Sparse conditional constant propagation.
 - Common-subexpression elimination only when operands and memory effects make reuse sound.
 - Algebraic simplification constrained by VNT's exact integer, floating-point, and evaluation semantics.
 - Differential tests comparing optimized and unoptimized observable output.

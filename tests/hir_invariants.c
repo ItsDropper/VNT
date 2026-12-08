@@ -128,6 +128,193 @@ static void check_constant_propagation(void) {
     vnt_ir_free(&ir);
 }
 
+static void check_branch_fact_intersection(void) {
+    AstNode *statements = NULL;
+    ast_append(&statements,
+        ast_create_variable_declaration("condition", ast_create_string("runtime")));
+    ast_append(&statements,
+        ast_create_variable_declaration("stable", ast_create_integer(73)));
+    ast_append(&statements,
+        ast_create_if(ast_create_variable("condition"),
+                      ast_create_print(ast_create_integer(1)),
+                      ast_create_print(ast_create_integer(2))));
+    ast_append(&statements, ast_create_print(ast_create_variable("stable")));
+    AstNode *program = ast_create_program(statements);
+    VntIrProgram ir = {0};
+    CHECK(program != NULL, "branch-intersection AST allocated");
+    if (!program) return;
+    CHECK(vnt_ir_lower(&ir, program), "branch-intersection HIR lowering succeeds");
+    ast_free(program);
+    if (ir.nodes) {
+        CHECK(vnt_ir_optimize(&ir), "branch-intersection optimization succeeds");
+        size_t statement = find_role(&ir, ir.root, VNT_IR_EDGE_STATEMENT);
+        statement = statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
+            : ir.nodes[statement].next_sibling;
+        statement = statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
+            : ir.nodes[statement].next_sibling;
+        statement = statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
+            : ir.nodes[statement].next_sibling;
+        size_t value = statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
+            : find_role(&ir, statement, VNT_IR_EDGE_VALUE);
+        CHECK(value != VNT_IR_NO_NODE, "post-branch stable read remains present");
+        if (value != VNT_IR_NO_NODE) {
+            CHECK(ir.nodes[value].opcode == VNT_IR_INTEGER &&
+                  ir.nodes[value].value.integer == 73,
+                  "facts unchanged across both branches remain available");
+        }
+        CHECK(vnt_ir_validate(&ir), "intersected branch facts leave valid HIR");
+    }
+    vnt_ir_free(&ir);
+
+    statements = NULL;
+    ast_append(&statements,
+        ast_create_variable_declaration("condition", ast_create_string("runtime")));
+    ast_append(&statements,
+        ast_create_variable_declaration("changed", ast_create_integer(73)));
+    ast_append(&statements,
+        ast_create_if(ast_create_variable("condition"),
+            ast_create_assignment(ast_create_variable("changed"), ast_create_integer(1)),
+            ast_create_assignment(ast_create_variable("changed"), ast_create_integer(2))));
+    ast_append(&statements, ast_create_print(ast_create_variable("changed")));
+    program = ast_create_program(statements);
+    ir = (VntIrProgram){0};
+    CHECK(program != NULL, "divergent-branch AST allocated");
+    if (program) {
+        CHECK(vnt_ir_lower(&ir, program), "divergent-branch HIR lowering succeeds");
+        ast_free(program);
+        if (ir.nodes) {
+            CHECK(vnt_ir_optimize(&ir), "divergent-branch optimization succeeds");
+            size_t divergent_statement = find_role(&ir, ir.root, VNT_IR_EDGE_STATEMENT);
+            divergent_statement = divergent_statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
+                : ir.nodes[divergent_statement].next_sibling;
+            divergent_statement = divergent_statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
+                : ir.nodes[divergent_statement].next_sibling;
+            divergent_statement = divergent_statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
+                : ir.nodes[divergent_statement].next_sibling;
+            size_t divergent_value = divergent_statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
+                : find_role(&ir, divergent_statement, VNT_IR_EDGE_VALUE);
+            CHECK(divergent_value != VNT_IR_NO_NODE, "divergent post-branch read remains present");
+            if (divergent_value != VNT_IR_NO_NODE)
+                CHECK(ir.nodes[divergent_value].opcode == VNT_IR_VARIABLE,
+                      "facts that differ between branches are discarded");
+            CHECK(vnt_ir_validate(&ir), "divergent branch HIR validates");
+        }
+    }
+    vnt_ir_free(&ir);
+}
+
+static void check_copy_propagation(void) {
+    AstNode *statements = NULL;
+    ast_append(&statements,
+        ast_create_variable_declaration("source", ast_create_string("dynamic")));
+    ast_append(&statements,
+        ast_create_variable_declaration("alias", ast_create_variable("source")));
+    ast_append(&statements, ast_create_print(ast_create_variable("alias")));
+    AstNode *program = ast_create_program(statements);
+    VntIrProgram ir = {0};
+    CHECK(program != NULL, "copy-propagation AST allocated");
+    if (!program) return;
+    CHECK(vnt_ir_lower(&ir, program), "copy-propagation HIR lowering succeeds");
+    ast_free(program);
+    if (ir.nodes) {
+        CHECK(vnt_ir_optimize(&ir), "copy propagation optimization succeeds");
+        size_t source = find_role(&ir, ir.root, VNT_IR_EDGE_STATEMENT);
+        size_t alias = source == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
+            : ir.nodes[source].next_sibling;
+        const char *source_key = source == VNT_IR_NO_NODE ? NULL
+            : ir.nodes[source].value.text;
+        size_t print = alias == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
+            : ir.nodes[alias].next_sibling;
+        size_t value = print == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
+            : find_role(&ir, print, VNT_IR_EDGE_VALUE);
+        CHECK(value != VNT_IR_NO_NODE, "copy-propagated print operand remains present");
+        if (value != VNT_IR_NO_NODE) {
+            CHECK(ir.nodes[value].opcode == VNT_IR_VARIABLE,
+                  "copy propagation retains a dynamic source read");
+            CHECK(source_key && !strcmp(ir.nodes[value].value.text, source_key),
+                  "copy propagation redirects alias reads to their source");
+        }
+        CHECK(vnt_ir_validate(&ir), "copy-propagated HIR validates");
+    }
+    vnt_ir_free(&ir);
+
+    /* A copy is a snapshot of the source value, not a live reference. */
+    statements = NULL;
+    ast_append(&statements,
+        ast_create_variable_declaration("source", ast_create_string("before")));
+    ast_append(&statements,
+        ast_create_variable_declaration("alias", ast_create_variable("source")));
+    ast_append(&statements,
+        ast_create_assignment(ast_create_variable("source"), ast_create_string("after")));
+    ast_append(&statements, ast_create_print(ast_create_variable("alias")));
+    program = ast_create_program(statements);
+    ir = (VntIrProgram){0};
+    CHECK(program != NULL, "copy-invalidation AST allocated");
+    if (program) {
+        CHECK(vnt_ir_lower(&ir, program), "copy-invalidation HIR lowering succeeds");
+        ast_free(program);
+        if (ir.nodes) {
+            CHECK(vnt_ir_optimize(&ir), "copy invalidation optimization succeeds");
+            size_t statement = find_role(&ir, ir.root, VNT_IR_EDGE_STATEMENT);
+            for (int i = 0; i < 3 && statement != VNT_IR_NO_NODE; ++i)
+                statement = ir.nodes[statement].next_sibling;
+            size_t alias_declaration = find_role(&ir, ir.root, VNT_IR_EDGE_STATEMENT);
+            if (alias_declaration != VNT_IR_NO_NODE)
+                alias_declaration = ir.nodes[alias_declaration].next_sibling;
+            const char *alias_key = alias_declaration == VNT_IR_NO_NODE ? NULL
+                : ir.nodes[alias_declaration].value.text;
+            size_t value = statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
+                : find_role(&ir, statement, VNT_IR_EDGE_VALUE);
+            CHECK(value != VNT_IR_NO_NODE, "invalidated alias read remains present");
+            if (value != VNT_IR_NO_NODE) {
+                CHECK(ir.nodes[value].opcode == VNT_IR_VARIABLE,
+                      "writing the source prevents stale copy substitution");
+                CHECK(alias_key && !strcmp(ir.nodes[value].value.text, alias_key),
+                      "invalidated alias still reads its own stored value");
+            }
+            CHECK(vnt_ir_validate(&ir), "copy-invalidation HIR validates");
+        }
+        vnt_ir_free(&ir);
+    }
+}
+
+static void check_copy_propagation_through_assignment(void) {
+    AstNode *statements = NULL;
+    ast_append(&statements,
+        ast_create_variable_declaration("source", ast_create_string("dynamic")));
+    ast_append(&statements,
+        ast_create_variable_declaration("alias", ast_create_string("initial")));
+    ast_append(&statements,
+        ast_create_assignment(ast_create_variable("alias"), ast_create_variable("source")));
+    ast_append(&statements, ast_create_print(ast_create_variable("alias")));
+    AstNode *program = ast_create_program(statements);
+    VntIrProgram ir = {0};
+    CHECK(program != NULL, "assignment-copy AST allocated");
+    if (!program) return;
+    CHECK(vnt_ir_lower(&ir, program), "assignment-copy HIR lowering succeeds");
+    ast_free(program);
+    if (ir.nodes) {
+        CHECK(vnt_ir_optimize(&ir), "assignment copy propagation succeeds");
+        size_t statement = find_role(&ir, ir.root, VNT_IR_EDGE_STATEMENT);
+        for (int i = 0; i < 3 && statement != VNT_IR_NO_NODE; ++i)
+            statement = ir.nodes[statement].next_sibling;
+        size_t source_declaration = find_role(&ir, ir.root, VNT_IR_EDGE_STATEMENT);
+        const char *source_key = source_declaration == VNT_IR_NO_NODE ? NULL
+            : ir.nodes[source_declaration].value.text;
+        size_t value = statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
+            : find_role(&ir, statement, VNT_IR_EDGE_VALUE);
+        CHECK(value != VNT_IR_NO_NODE, "assignment copy-propagated read remains present");
+        if (value != VNT_IR_NO_NODE) {
+            CHECK(ir.nodes[value].opcode == VNT_IR_VARIABLE,
+                  "assignment copy propagation preserves dynamic values");
+            CHECK(source_key && !strcmp(ir.nodes[value].value.text, source_key),
+                  "assignment copy propagation redirects the read to its source");
+        }
+        CHECK(vnt_ir_validate(&ir), "assignment copy-propagated HIR validates");
+    }
+    vnt_ir_free(&ir);
+}
+
 static void check_rejects_missing_text_payload(void) {
     AstNode *program = program_with(ast_create_string("payload"));
     VntIrProgram ir = {0};
@@ -683,6 +870,9 @@ int main(void) {
                     VNT_IR_BINARY, 0, "non-finite floating result is not folded");
     check_rejects_missing_text_payload();
     check_constant_propagation();
+    check_branch_fact_intersection();
+    check_copy_propagation();
+    check_copy_propagation_through_assignment();
     check_call_invalidates_constants_before_later_operands();
     check_rejects_disconnected_cycle();
     check_cfg_control_flow();

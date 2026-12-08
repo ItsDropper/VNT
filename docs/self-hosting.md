@@ -85,6 +85,13 @@ The first semantic parity slice covers:
 The executable regression suite is `tests/self_hosted_semantic.vnt`; it runs in the
 PowerShell language suite and Linux/Windows quick-language CI.
 
+Semantic analysis also writes `is_reassignment` onto each variable-declaration AST
+node. This distinguishes a first inferred binding from an update to an existing
+binding (including a global updated inside a function), while typed `let` declarations
+remain declarations when they shadow an outer binding. The metadata is required by
+the existing HIR lowering contract, which chooses separate declaration and reassignment
+opcodes after semantic analysis. Regression coverage checks all of these cases.
+
 This is not yet full equivalence with `src/compiler/typecheck.c`. In particular,
 branch type-state merging, exact module-namespace resolution for unqualified sibling
 exports, complete per-builtin result typing, and exact return-path analysis still need

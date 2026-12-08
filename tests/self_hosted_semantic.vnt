@@ -147,4 +147,79 @@ print("TRACE: semantic case 32 before")
 result = checked("unsafe {\ncpu_atomic_exchange_u64(0)\n}")
 require(!result.ok, "invalid atomic exchange arity was accepted")
 
+# Semantic analysis annotates variable nodes with the same declaration/update
+# distinction that the C checker writes into its AST for HIR lowering.
+parsed = parser.parse_program("value = 1\nvalue = 2\nfun update_global() {\nvalue = 3\n}\nlet shadowed: int = 4\nfun shadow_global() {\nlet shadowed: int = 5\n}")
+require(parsed.ok, "reassignment metadata fixture did not parse: " + parsed.error)
+analyzed = semantic.analyze(parsed)
+require(analyzed.ok, "reassignment metadata fixture failed semantic analysis: " + analyzed.error)
+require(parsed.statements[0].is_reassignment == false, "first inferred assignment was marked as a reassignment")
+require(parsed.statements[1].is_reassignment == true, "second inferred assignment was not marked as a reassignment")
+require(parsed.statements[2].body[0].is_reassignment == true, "assignment to a global from a function was not marked as a reassignment")
+require(parsed.statements[4].body[0].is_reassignment == false, "typed local shadowing a global was marked as a reassignment")
+
+# Directly constructed ASTs must receive the same recursion protection as
+# source parsed by the guarded recursive-descent frontend.
+deep_expression = object()
+deep_expression.kind = "INTEGER"
+deep_expression.value = 1
+depth = 0
+while depth < 260 {
+    parent = object()
+    parent.kind = "UNARY"
+    parent.operator = "-"
+    parent.operand = deep_expression
+    deep_expression = parent
+    depth += 1
+}
+print_node = object()
+print_node.kind = "PRINT"
+print_node.expression = deep_expression
+synthetic_program = object()
+synthetic_program.ok = true
+synthetic_program.error = ""
+synthetic_program.statements = [print_node]
+analyzed = semantic.analyze(synthetic_program)
+require(!analyzed.ok && analyzed.error == "semantic expression nesting exceeds 256 levels.",
+    "semantic analyzer did not reject an excessively deep expression AST")
+
+nested_statements = []
+depth = 0
+while depth < 260 {
+    condition = object()
+    condition.kind = "BOOLEAN"
+    condition.value = true
+    nested_if = object()
+    nested_if.kind = "IF"
+    nested_if.condition = condition
+    nested_if.then_branch = nested_statements
+    nested_if.else_branch = []
+    nested_statements = [nested_if]
+    depth += 1
+}
+deep_function = object()
+deep_function.kind = "FUNCTION"
+deep_function.name = "deeply_nested"
+deep_function.parameters = []
+deep_function.return_type = "int"
+deep_function.is_unsafe = false
+deep_function.body = nested_statements
+synthetic_program = object()
+synthetic_program.ok = true
+synthetic_program.error = ""
+synthetic_program.statements = [deep_function]
+analyzed = semantic.analyze(synthetic_program)
+require(!analyzed.ok && analyzed.error == "semantic statement nesting exceeds 256 levels.",
+    "semantic analyzer did not reject excessively deep statement nesting")
+
+# Exiting nested blocks must restore the actual outer scope objects.
+result = checked("outer_value = 7\nwhile true {\nlocal_value = 1\nbreak\n}\nprint(outer_value)")
+require(result.ok, "while scope exit discarded the enclosing scope: " + result.error)
+
+result = checked("outer_value = 7\nfor item in [1] {\nlocal_value = item\n}\nprint(outer_value)")
+require(result.ok, "for-in scope exit discarded the enclosing scope: " + result.error)
+
+result = checked("outer_value = 7\nunsafe {\nlocal_value = 1\n}\nprint(outer_value)")
+require(result.ok, "unsafe scope exit discarded the enclosing scope: " + result.error)
+
 print("SELF_HOSTED_SEMANTIC_OK")

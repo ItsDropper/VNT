@@ -128,6 +128,40 @@ static void check_constant_propagation(void) {
     vnt_ir_free(&ir);
 }
 
+static void check_copy_propagation(void) {
+    AstNode *statements = NULL;
+    ast_append(&statements,
+        ast_create_variable_declaration("source", ast_create_string("dynamic")));
+    ast_append(&statements,
+        ast_create_variable_declaration("alias", ast_create_variable("source")));
+    ast_append(&statements, ast_create_print(ast_create_variable("alias")));
+    AstNode *program = ast_create_program(statements);
+    VntIrProgram ir = {0};
+    CHECK(program != NULL, "copy-propagation AST allocated");
+    if (!program) return;
+    CHECK(vnt_ir_lower(&ir, program), "copy-propagation HIR lowering succeeds");
+    ast_free(program);
+    if (ir.nodes) {
+        CHECK(vnt_ir_optimize(&ir), "copy propagation optimization succeeds");
+        size_t source = find_role(&ir, ir.root, VNT_IR_EDGE_STATEMENT);
+        size_t alias = source == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
+            : ir.nodes[source].next_sibling;
+        size_t print = alias == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
+            : ir.nodes[alias].next_sibling;
+        size_t value = print == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
+            : find_role(&ir, print, VNT_IR_EDGE_VALUE);
+        CHECK(value != VNT_IR_NO_NODE, "copy-propagated print operand remains present");
+        if (value != VNT_IR_NO_NODE) {
+            CHECK(ir.nodes[value].opcode == VNT_IR_VARIABLE,
+                  "copy propagation retains a dynamic source read");
+            CHECK(!strcmp(ir.nodes[value].value.text, "source"),
+                  "copy propagation redirects alias reads to their source");
+        }
+        CHECK(vnt_ir_validate(&ir), "copy-propagated HIR validates");
+    }
+    vnt_ir_free(&ir);
+}
+
 static void check_rejects_missing_text_payload(void) {
     AstNode *program = program_with(ast_create_string("payload"));
     VntIrProgram ir = {0};
@@ -683,6 +717,7 @@ int main(void) {
                     VNT_IR_BINARY, 0, "non-finite floating result is not folded");
     check_rejects_missing_text_payload();
     check_constant_propagation();
+    check_copy_propagation();
     check_call_invalidates_constants_before_later_operands();
     check_rejects_disconnected_cycle();
     check_cfg_control_flow();

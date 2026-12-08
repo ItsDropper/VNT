@@ -601,19 +601,33 @@ typedef struct {
 } HirKnownConstant;
 
 typedef struct {
+    char *name;
+    char *source;
+} HirKnownCopy;
+
+typedef struct {
     HirKnownConstant *items;
     size_t count;
     size_t capacity;
+    HirKnownCopy *copies;
+    size_t copy_count;
+    size_t copy_capacity;
 } HirConstantEnvironment;
 
 static void hir_constants_clear(HirConstantEnvironment *env) {
     for (size_t i = 0; i < env->count; ++i) free(env->items[i].name);
     env->count = 0;
+    for (size_t i = 0; i < env->copy_count; ++i) {
+        free(env->copies[i].name);
+        free(env->copies[i].source);
+    }
+    env->copy_count = 0;
 }
 
 static void hir_constants_free(HirConstantEnvironment *env) {
     hir_constants_clear(env);
     free(env->items);
+    free(env->copies);
     memset(env, 0, sizeof(*env));
 }
 
@@ -622,11 +636,21 @@ static int hir_constant_remember(HirConstantEnvironment *env, const char *name,
 
 /* Clone the incoming facts so each branch starts with the same known values,
    while writes in one branch cannot affect analysis of the other branch. */
+static int hir_copy_remember(HirConstantEnvironment *env,
+                              const char *name, const char *source);
+
 static int hir_constants_copy(HirConstantEnvironment *destination,
                               const HirConstantEnvironment *source) {
     for (size_t i = 0; i < source->count; ++i) {
         if (!hir_constant_remember(destination, source->items[i].name,
                                    source->items[i].constant)) {
+            hir_constants_free(destination);
+            return 0;
+        }
+    }
+    for (size_t i = 0; i < source->copy_count; ++i) {
+        if (!hir_copy_remember(destination, source->copies[i].name,
+                               source->copies[i].source)) {
             hir_constants_free(destination);
             return 0;
         }
@@ -645,6 +669,70 @@ static void hir_constant_invalidate(HirConstantEnvironment *env, const char *nam
     if (index == VNT_IR_NO_NODE) return;
     free(env->items[index].name);
     env->items[index] = env->items[--env->count];
+}
+
+static size_t hir_copy_find(const HirConstantEnvironment *env, const char *name) {
+    for (size_t i = 0; i < env->copy_count; ++i)
+        if (!strcmp(env->copies[i].name, name)) return i;
+    return VNT_IR_NO_NODE;
+}
+
+/* Copy facts are flattened to their ultimate source. A write to either side
+   invalidates the alias, preventing stale reads after reassignment. */
+static void hir_copy_invalidate(HirConstantEnvironment *env, const char *name) {
+    for (size_t i = 0; i < env->copy_count;) {
+        if (!strcmp(env->copies[i].name, name) ||
+            !strcmp(env->copies[i].source, name)) {
+            free(env->copies[i].name);
+            free(env->copies[i].source);
+            env->copies[i] = env->copies[--env->copy_count];
+        } else {
+            ++i;
+        }
+    }
+}
+
+static int hir_copy_remember(HirConstantEnvironment *env,
+                             const char *name, const char *source) {
+    if (!name || !source || !strcmp(name, source)) return 1;
+    size_t known = hir_copy_find(env, source);
+    if (known != VNT_IR_NO_NODE) source = env->copies[known].source;
+    size_t index = hir_copy_find(env, name);
+    if (index == VNT_IR_NO_NODE) {
+        if (env->copy_count == env->copy_capacity) {
+            size_t cap = env->copy_capacity ? env->copy_capacity * 2 : 16;
+            if (cap < env->copy_capacity ||
+                cap > SIZE_MAX / sizeof(*env->copies)) return 0;
+            HirKnownCopy *copies = realloc(env->copies, cap * sizeof(*copies));
+            if (!copies) return 0;
+            env->copies = copies;
+            env->copy_capacity = cap;
+        }
+        index = env->copy_count++;
+        env->copies[index].name = NULL;
+        env->copies[index].source = NULL;
+    }
+    size_t name_length = strlen(name), source_length = strlen(source);
+    char *name_copy = malloc(name_length + 1);
+    char *source_copy = malloc(source_length + 1);
+    if (!name_copy || !source_copy) {
+        free(name_copy);
+        free(source_copy);
+        if (!env->copies[index].name) --env->copy_count;
+        return 0;
+    }
+    memcpy(name_copy, name, name_length + 1);
+    memcpy(source_copy, source, source_length + 1);
+    free(env->copies[index].name);
+    free(env->copies[index].source);
+    env->copies[index].name = name_copy;
+    env->copies[index].source = source_copy;
+    return 1;
+}
+
+static void hir_fact_invalidate(HirConstantEnvironment *env, const char *name) {
+    hir_constant_invalidate(env, name);
+    hir_copy_invalidate(env, name);
 }
 
 static int hir_constant_remember(HirConstantEnvironment *env, const char *name,
@@ -701,8 +789,22 @@ static void hir_substitute_expression(VntIrProgram *ir, size_t index,
     VntIrNode *node = &ir->nodes[index];
     if (node->opcode == VNT_IR_VARIABLE) {
         size_t known = hir_constant_find(env, node->value.text);
-        if (known != VNT_IR_NO_NODE)
+        if (known != VNT_IR_NO_NODE) {
             hir_replace_variable_with_constant(node, env->items[known].constant, changed);
+            return;
+        }
+        size_t copy = hir_copy_find(env, node->value.text);
+        if (copy != VNT_IR_NO_NODE) {
+            const char *source = env->copies[copy].source;
+            size_t length = strlen(source);
+            char *replacement = malloc(length + 1);
+            if (replacement) {
+                memcpy(replacement, source, length + 1);
+                free(node->value.text);
+                node->value.text = replacement;
+                ++*changed;
+            }
+        }
         return;
     }
     /* Calls execute before later operands in the emitted expression order.
@@ -720,7 +822,7 @@ static void hir_substitute_expression(VntIrProgram *ir, size_t index,
     if (node->opcode == VNT_IR_ASSIGN) {
         size_t target = hir_child_role(ir, index, VNT_IR_EDGE_TARGET);
         if (target != VNT_IR_NO_NODE && ir->nodes[target].opcode == VNT_IR_VARIABLE)
-            hir_constant_invalidate(env, ir->nodes[target].value.text);
+            hir_fact_invalidate(env, ir->nodes[target].value.text);
         else
             /* An indirect write may alias any value currently known as constant. */
             hir_constants_clear(env);
@@ -803,16 +905,20 @@ static int hir_propagate_statement(VntIrProgram *ir, size_t index,
         size_t value = hir_child_role(ir, index, VNT_IR_EDGE_VALUE);
         if (value != VNT_IR_NO_NODE)
             hir_substitute_expression(ir, value, env, changed);
+        /* Kill facts based on the previous value before recording this write. */
+        hir_fact_invalidate(env, node->value.text);
         HirConstant constant;
         if (value != VNT_IR_NO_NODE && hir_constant(ir, value, &constant)) {
             if (!hir_constant_remember(env, node->value.text, constant)) return 0;
-        } else {
-            hir_constant_invalidate(env, node->value.text);
+        } else if (value != VNT_IR_NO_NODE &&
+                   ir->nodes[value].opcode == VNT_IR_VARIABLE) {
+            if (!hir_copy_remember(env, node->value.text,
+                                   ir->nodes[value].value.text)) return 0;
         }
     } else if (node->opcode == VNT_IR_ASSIGN) {
         size_t target = hir_child_role(ir, index, VNT_IR_EDGE_TARGET);
         if (target != VNT_IR_NO_NODE && ir->nodes[target].opcode == VNT_IR_VARIABLE)
-            hir_constant_invalidate(env, ir->nodes[target].value.text);
+            hir_fact_invalidate(env, ir->nodes[target].value.text);
         else
             /* Indirect writes can mutate variables through references or aliases. */
             hir_constants_clear(env);

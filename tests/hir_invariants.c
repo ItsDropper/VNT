@@ -160,6 +160,40 @@ static void check_copy_propagation(void) {
         CHECK(vnt_ir_validate(&ir), "copy-propagated HIR validates");
     }
     vnt_ir_free(&ir);
+
+    /* A copy is a snapshot of the source value, not a live reference. */
+    statements = NULL;
+    ast_append(&statements,
+        ast_create_variable_declaration("source", ast_create_string("before")));
+    ast_append(&statements,
+        ast_create_variable_declaration("alias", ast_create_variable("source")));
+    ast_append(&statements,
+        ast_create_assignment(ast_create_variable("source"), ast_create_string("after")));
+    ast_append(&statements, ast_create_print(ast_create_variable("alias")));
+    program = ast_create_program(statements);
+    ir = (VntIrProgram){0};
+    CHECK(program != NULL, "copy-invalidation AST allocated");
+    if (program) {
+        CHECK(vnt_ir_lower(&ir, program), "copy-invalidation HIR lowering succeeds");
+        ast_free(program);
+        if (ir.nodes) {
+            CHECK(vnt_ir_optimize(&ir), "copy invalidation optimization succeeds");
+            size_t statement = find_role(&ir, ir.root, VNT_IR_EDGE_STATEMENT);
+            for (int i = 0; i < 3 && statement != VNT_IR_NO_NODE; ++i)
+                statement = ir.nodes[statement].next_sibling;
+            size_t value = statement == VNT_IR_NO_NODE ? VNT_IR_NO_NODE
+                : find_role(&ir, statement, VNT_IR_EDGE_VALUE);
+            CHECK(value != VNT_IR_NO_NODE, "invalidated alias read remains present");
+            if (value != VNT_IR_NO_NODE) {
+                CHECK(ir.nodes[value].opcode == VNT_IR_VARIABLE,
+                      "writing the source prevents stale copy substitution");
+                CHECK(!strcmp(ir.nodes[value].value.text, "alias"),
+                      "invalidated alias still reads its own stored value");
+            }
+            CHECK(vnt_ir_validate(&ir), "copy-invalidation HIR validates");
+        }
+        vnt_ir_free(&ir);
+    }
 }
 
 static void check_rejects_missing_text_payload(void) {

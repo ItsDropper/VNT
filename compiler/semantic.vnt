@@ -128,11 +128,14 @@ fun assign_symbol(state: object, name: string, actual: string) {
 }
 
 fun clone_scopes(scopes: array) -> array {
-    copied = []
+    # The source sizes are known, so allocate each destination once instead of
+    # repeatedly copying the growing arrays through semantic_append.
+    copied = range(len(scopes))
     i = 0
     while i < len(scopes) {
         source_scope = scopes[i]
         target_scope = make_scope()
+        target_scope.symbols = range(len(source_scope.symbols))
         j = 0
         while j < len(source_scope.symbols) {
             source_symbol = source_scope.symbols[j]
@@ -142,10 +145,10 @@ fun clone_scopes(scopes: array) -> array {
             symbol.type = source_symbol.type
             symbol.explicit = source_symbol.explicit
             symbol.dynamic = source_symbol.dynamic
-            target_scope.symbols = semantic_append(target_scope.symbols, symbol)
+            target_scope.symbols[j] = symbol
             j += 1
         }
-        copied = semantic_append(copied, target_scope)
+        copied[i] = target_scope
         i += 1
     }
     return copied
@@ -529,7 +532,7 @@ fun check_call(state: object, node: object) -> string {
     return fn.return_type
 }
 
-fun expression_type(state: object, node: object) -> string {
+fun expression_type_impl(state: object, node: object) -> string {
     if node == null {
         return "unknown"
     }
@@ -680,6 +683,23 @@ fun expression_type(state: object, node: object) -> string {
     return "unknown"
 }
 
+# Bound recursive semantic walks even when analyze() receives an AST that did
+# not originate from the guarded source parser.
+fun expression_type(state: object, node: object) -> string {
+    if node == null {
+        return "unknown"
+    }
+    if state.expression_depth >= 256 {
+        semantic_fail(state, "semantic expression nesting exceeds 256 levels.")
+        return "unknown"
+    }
+    state.expression_depth += 1
+    result = expression_type_impl(state, node)
+    state.expression_depth -= 1
+    return result
+}
+
+
 fun statement_returns(statements: array) -> bool {
     i = 0
     while i < len(statements) {
@@ -699,7 +719,7 @@ fun statement_returns(statements: array) -> bool {
     return false
 }
 
-fun check_statements(state: object, statements: array) {
+fun check_statements_impl(state: object, statements: array) {
     i = 0
     while i < len(statements) && state.error == "" {
         node = statements[i]
@@ -875,12 +895,25 @@ fun check_statements(state: object, statements: array) {
     }
 }
 
+fun check_statements(state: object, statements: array) {
+    if state.statement_depth >= 256 {
+        semantic_fail(state, "semantic statement nesting exceeds 256 levels.")
+        return
+    }
+    state.statement_depth += 1
+    check_statements_impl(state, statements)
+    state.statement_depth -= 1
+}
+
+
 export fun analyze(program: object) -> object {
     if !program.ok {
         return result_object(false, "semantic analysis cannot run on a failed parse: " + program.error)
     }
     state = object()
     state.error = ""
+    state.expression_depth = 0
+    state.statement_depth = 0
     state.functions = []
     state.structs = []
     state.scopes = [make_scope()]

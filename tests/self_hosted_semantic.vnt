@@ -197,10 +197,17 @@ while depth < 260 {
     nested_statements = [nested_if]
     depth += 1
 }
+deep_function = object()
+deep_function.kind = "FUNCTION"
+deep_function.name = "deeply_nested"
+deep_function.parameters = []
+deep_function.return_type = "int"
+deep_function.is_unsafe = false
+deep_function.body = nested_statements
 synthetic_program = object()
 synthetic_program.ok = true
 synthetic_program.error = ""
-synthetic_program.statements = nested_statements
+synthetic_program.statements = [deep_function]
 analyzed = semantic.analyze(synthetic_program)
 require(!analyzed.ok && analyzed.error == "semantic statement nesting exceeds 256 levels.",
     "semantic analyzer did not reject excessively deep statement nesting")

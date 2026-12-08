@@ -901,8 +901,10 @@ fun check_statements_impl(state: object, statements: array) {
                 j += 1
             }
             check_statements(state, node.body)
-            if state.expected_return != "unknown" && state.expected_return != "void" &&
-                !statement_returns(node.body) {
+            # Do not recursively inspect a body after semantic traversal has
+            # already rejected its nesting depth.
+            if state.error == "" && state.expected_return != "unknown" &&
+                state.expected_return != "void" && !statement_returns(node.body) {
                 semantic_fail(state, "typed function '" + node.name + "' may not return on every path.")
             }
             state.scopes = old_scopes
